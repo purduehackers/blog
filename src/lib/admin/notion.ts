@@ -1,18 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import sharp from "sharp";
-import { isPreservedLayout, imageLayout } from "./image-layout.ts";
+import { escapeHtml } from "./html.ts";
+export { escapeHtml } from "./html.ts";
+export { emailDocument } from "./email-document.ts";
 import { getNewsletterConfig } from "../notion-mailing-list.ts";
-import { saveMedia } from "./store.ts";
+import { saveMedia, getMedia } from "./store.ts";
 
-export function escapeHtml(value: string): string {
-  return value.replace(
-    /[&<>"']/g,
-    (char) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        char
-      ]!,
-  );
-}
 export function safeUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
@@ -121,6 +114,7 @@ interface Block {
   id: string;
   type: string;
   has_children: boolean;
+  last_edited_time?: string;
   [key: string]: unknown;
 }
 export interface ImportedPage {
@@ -164,7 +158,7 @@ export async function importNotionPage(
   const started = Date.now();
   const deadline = AbortSignal.timeout(50000);
   let calls = 0;
-  async function notion<T>(path: string): Promise<T> {
+  async function notion<T>(path: string, retry = 0): Promise<T> {
     if (++calls > 200)
       throw new Error(
         "This page requires too many Notion requests (200 maximum).",
@@ -180,6 +174,25 @@ export async function importNotionPage(
       },
       signal: AbortSignal.any([deadline, AbortSignal.timeout(8000)]),
     });
+    if (response.status === 429 && retry < 2) {
+      const seconds = Number(response.headers.get("retry-after") ?? 1);
+      const delay = Math.max(1000, seconds * 1000);
+      if (Number.isFinite(delay) && Date.now() - started + delay < 40000) {
+        await response.body?.cancel();
+        await new Promise<void>((resolve, reject) => {
+          const aborted = () => {
+            clearTimeout(timer);
+            reject(new Error("Notion refresh timed out."));
+          };
+          const timer = setTimeout(() => {
+            deadline.removeEventListener("abort", aborted);
+            resolve();
+          }, delay);
+          deadline.addEventListener("abort", aborted, { once: true });
+        });
+        return notion<T>(path, retry + 1);
+      }
+    }
     if (response.status === 404) {
       throw new Error(
         "Notion cannot access this edition. In Notion, open the edition page → ••• → Connections and add the same integration used by the mailing list, then retry.",
@@ -213,7 +226,30 @@ export async function importNotionPage(
     throw new Error("Give the Notion page a title of 1–200 characters.");
   let blockCount = 0;
   let imageBytes = 0;
-  async function image(data: BlockData): Promise<string> {
+  // The signed URL's query changes hourly. The block revision and file path
+  // identify the asset; preserve its immutable bytes across refreshes. Including
+  // the edition ID isolates access/ownership between different newsletters.
+  function assetId(block: Block, url: string): string {
+    const source = new URL(url);
+    const bytes = createHash("sha256")
+      .update(
+        JSON.stringify([
+          "media-v1",
+          id,
+          block.id,
+          block.last_edited_time ?? "",
+          source.origin,
+          source.pathname,
+        ]),
+      )
+      .digest()
+      .subarray(0, 16);
+    bytes[6] = (bytes[6]! & 15) | 64;
+    bytes[8] = (bytes[8]! & 63) | 128;
+    const hex = bytes.toString("hex");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  async function image(data: BlockData, block: Block): Promise<string> {
     if (deadline.aborted)
       throw new Error(
         "Import timed out. Reduce the edition size and try again.",
@@ -224,6 +260,16 @@ export async function importNotionPage(
       throw new Error("An image has an invalid URL.");
     let src = url;
     if (data.type === "file") {
+      const mediaId = assetId(block, url);
+      const existing = await getMedia(mediaId);
+      if (existing) {
+        imageBytes += Buffer.byteLength(existing.body, "base64");
+        if (imageBytes > 8000000)
+          throw new Error(
+            "Optimized images exceed the import limit (2 MB each, 8 MB per edition).",
+          );
+        return imageFigure(`/api/newsletter-media/${mediaId}`, data);
+      }
       const host = new URL(url).hostname;
       if (
         !host.endsWith(".amazonaws.com") &&
@@ -282,7 +328,6 @@ export async function importNotionPage(
           "Optimized images exceed the import limit (2 MB each, 8 MB per edition).",
         );
       imageBytes += body.length;
-      const mediaId = randomUUID();
       await saveMedia(mediaId, {
         type,
         body: body.toString("base64"),
@@ -290,6 +335,9 @@ export async function importNotionPage(
       } satisfies StoredMedia);
       src = `/api/newsletter-media/${mediaId}`;
     }
+    return imageFigure(src, data);
+  }
+  function imageFigure(src: string, data: BlockData): string {
     const caption = renderText(data.caption);
     return `<figure style="margin:24px 0"><img src="${escapeHtml(src)}" alt="${escapeHtml((data.caption || []).map((r) => r.plain_text || r.text?.content || "").join(""))}" style="max-width:100%;height:auto;display:block">${caption ? `<figcaption>${caption}</figcaption>` : ""}</figure>`;
   }
@@ -302,12 +350,22 @@ export async function importNotionPage(
     return `<!--newsletter-media-${id}-${index}-->`;
   }
   let videoBytes = 0;
-  async function video(data: BlockData): Promise<string> {
+  async function video(data: BlockData, block: Block): Promise<string> {
     const raw = data.type === "file" ? data.file?.url : data.external?.url;
     let href = safeUrl(raw);
     if (!href || !href.startsWith("https:"))
       throw new Error("A video has an invalid HTTPS URL.");
     if (data.type === "file") {
+      const mediaId = assetId(block, href);
+      const existing = await getMedia(mediaId);
+      if (existing) {
+        videoBytes += Buffer.byteLength(existing.body, "base64");
+        if (videoBytes > 40000000)
+          throw new Error(
+            "Videos exceed the import limit (20 MB each, 40 MB per edition).",
+          );
+        return videoLink(`/api/newsletter-media/${mediaId}`, data);
+      }
       const host = new URL(href).hostname;
       if (
         !host.endsWith(".amazonaws.com") &&
@@ -355,7 +413,6 @@ export async function importNotionPage(
       if (!size) throw new Error("Video is empty.");
       if (videoBytes + size > 40000000) throw new Error(sizeError);
       videoBytes += size;
-      const mediaId = randomUUID();
       await saveMedia(mediaId, {
         type,
         body: Buffer.concat(chunks).toString("base64"),
@@ -363,6 +420,9 @@ export async function importNotionPage(
       });
       href = `/api/newsletter-media/${mediaId}`;
     }
+    return videoLink(href, data);
+  }
+  function videoLink(href: string, data: BlockData): string {
     // Email clients do not reliably play embedded video. Keep a permanent link
     // that opens the browser's player without attaching large files to mail.
     const caption = renderText(data.caption);
@@ -427,8 +487,8 @@ export async function importNotionPage(
       // Preserve equation source as text: email clients cannot run math scripts.
       else if (type === "equation")
         html += `<p style="margin:24px 0;text-align:center;white-space:pre-wrap">${escapeHtml(data.expression || "")}</p>`;
-      else if (type === "image") html += deferMedia(() => image(data));
-      else if (type === "video") html += deferMedia(() => video(data));
+      else if (type === "image") html += deferMedia(() => image(data, block));
+      else if (type === "video") html += deferMedia(() => video(data, block));
       else if (type === "to_do")
         html += `<p>${data.checked ? "☑" : "☐"} ${content}</p>${nested}`;
       else if (type === "table")
@@ -444,9 +504,7 @@ export async function importNotionPage(
             ? `width:${ratio * 100}%;`
             : "";
         html += `<td class="notion-column" style="${width}vertical-align:top;padding:0 10px">${nested}</td>`;
-      } else if (
-        ["synced_block", "toggle"].includes(type)
-      )
+      } else if (["synced_block", "toggle"].includes(type))
         html += `${content ? `<p><strong>${content}</strong></p>` : ""}${nested}`;
       else if (
         ["bookmark", "link_preview", "embed", "file", "pdf", "audio"].includes(
@@ -510,31 +568,4 @@ export async function importNotionPage(
     createdAt: new Date().toISOString(),
     createdBy,
   };
-}
-export function emailDocument(page: ImportedPage, footer = ""): string {
-  // Style at delivery time so saved editions receive the same email formatting.
-  const content = isPreservedLayout(page.html)
-    ? page.html
-    : imageLayout(page.html)
-        .replace(/<h([2-4])\b[^>]*>/g, (_, level: string) => {
-          const size = { "2": 32, "3": 26, "4": 22 }[level];
-          return `<h${level} style="margin:32px 0 14px;font-size:${size}px;line-height:1.25;font-weight:700">`;
-        })
-        .replace(/<img\b[^>]*>/g, (img) => {
-          const style =
-            "display:block;width:auto;max-width:100%;height:auto;max-height:320px;margin:0 auto;border:0";
-          // A width attribute also bounds images in clients with limited CSS support.
-          return img
-            .replace(/\s(?:style|width|height)="[^"]*"/g, "")
-            .replace(/>$/, ` width="420" style="${style}">`);
-        })
-        .replace(
-          /<figure\b[^>]*>/g,
-          '<figure style="max-width:420px;margin:20px auto">',
-        )
-        .replace(
-          /<figcaption\b[^>]*>/g,
-          '<figcaption style="margin-top:8px;font-size:13px;line-height:1.5;color:#695e72;text-align:center">',
-        );
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(page.title)}</title><style>@media(max-width:600px){.notion-columns,.notion-columns tbody,.notion-columns tr,.notion-column,.notion-gallery,.notion-gallery tbody,.notion-gallery tr,.notion-gallery-cell{display:block!important;width:100%!important;box-sizing:border-box}.notion-gallery-cell{padding:12px 0!important}}</style></head><body style="margin:0;color:#241632;font-family:Arial,sans-serif;font-size:16px;line-height:1.65"><main style="max-width:640px;margin:auto;padding:32px 20px"><p style="font-size:13px;letter-spacing:2px;text-transform:uppercase;color:#6b21a8">Purdue Hackers / Newsletter</p><h1 style="margin:16px 0 28px;font-size:40px;line-height:1.15;font-weight:700">${escapeHtml(page.title)}</h1>${content}${footer}</main></body></html>`;
 }

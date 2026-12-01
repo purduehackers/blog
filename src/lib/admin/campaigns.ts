@@ -1,15 +1,11 @@
 import { trackedLinks } from "./clicks.ts";
 import { signedRatingToken } from "./ratings.ts";
-import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import {
   locked,
   getMedia,
   getEdition,
   insertEdition,
-  updateEditionTitle,
-  replaceEditionContent,
-  deleteEditionMedia,
   deleteEdition,
   getEditions,
   publishedEdition,
@@ -24,14 +20,26 @@ import type { EditionSummary } from "./store.ts";
 import {
   emailDocument,
   escapeHtml,
-  importNotionPage,
   newsletterTitle,
   type ImportedPage,
 } from "./notion.ts";
-import { DeliveryError, graphAccessToken, sendEmail, type InlineImage } from "./microsoft.ts";
+import {
+  DeliveryError,
+  graphAccessToken,
+  sendEmail,
+  type InlineImage,
+} from "./microsoft.ts";
 import { getRecipients } from "./recipients.ts";
 import { siteOrigin } from "./config.ts";
 import { newsletterMediaUrls } from "./media-urls.ts";
+import {
+  refreshEdition,
+  refreshNotionContent,
+  getNotionSource,
+} from "./live-content.ts";
+import { invalidateContent } from "./content-cache.ts";
+import { sql, batch } from "./database.ts";
+import type { ImageDimensions } from "./email-images.ts";
 
 export type DeliveryStatus =
   | "accepted"
@@ -62,30 +70,30 @@ export async function campaign(id: string): Promise<ImportedPage> {
 export async function saveDraft(page: ImportedPage): Promise<void> {
   await insertEdition(page);
 }
-export async function renameNewsletter(id: string, name: string): Promise<void> {
+export async function renameNewsletter(
+  id: string,
+  name: string,
+): Promise<void> {
   const title = newsletterTitle(name);
   await locked(`edition:${id}`, async () => {
     await campaign(id);
-    await updateEditionTitle(id, title);
+    await batch([
+      {
+        sql: "UPDATE newsletter_editions SET title=? WHERE id=?",
+        args: [title, id],
+      },
+      {
+        sql: "UPDATE newsletter_sources SET title_override=? WHERE edition_id=?",
+        args: [title, id],
+      },
+    ]);
   });
+  await invalidateContent(id);
 }
 export async function reimportNewsletter(id: string): Promise<void> {
-  await locked(`edition:${id}`, async () => {
-    const edition = await campaign(id);
-    const importId = randomUUID();
-    try {
-      const imported = await importNotionPage(
-        edition.notionId,
-        edition.createdBy,
-        edition.importMode,
-        { id: importId, title: edition.title },
-      );
-      await replaceEditionContent(id, imported);
-    } catch (error) {
-      await deleteEditionMedia(importId);
-      throw error;
-    }
-  });
+  if (!validId(id)) throw new Error("Invalid edition ID.");
+  await refreshEdition(id);
+  await invalidateContent(id);
 }
 export async function listEditions(
   publishedOnly = false,
@@ -93,45 +101,88 @@ export async function listEditions(
   return getEditions(publishedOnly);
 }
 export async function publish(id: string): Promise<ImportedPage> {
-  return locked(`edition:${id}`, async () => {
-    await campaign(id);
+  const result = await locked(`edition:${id}`, async () => {
+    const page = await campaign(id);
+    if (await getNotionSource(id)) await refreshNotionContent(page);
     await publishedEdition(id);
     return campaign(id);
   });
+  await invalidateContent(id);
+  return result;
 }
 export async function deleteNewsletter(id: string): Promise<void> {
   await locked(`edition:${id}`, async () => {
     await campaign(id);
     await deleteEdition(id);
   });
+  await invalidateContent(id, true);
 }
-export function messageHtml(page: ImportedPage, email: string): string {
+export async function disconnectNotion(id: string): Promise<void> {
+  await locked(`edition:${id}`, async () => {
+    await campaign(id);
+    await sql({
+      sql: "DELETE FROM newsletter_sources WHERE edition_id=?",
+      args: [id],
+    });
+  });
+  await invalidateContent(id);
+}
+export async function unpublishNewsletter(id: string): Promise<void> {
+  await locked(`edition:${id}`, async () => {
+    await campaign(id);
+    await sql({
+      sql: "UPDATE newsletter_editions SET published_at=NULL WHERE id=?",
+      args: [id],
+    });
+  });
+  await invalidateContent(id, true);
+}
+export function messageHtml(
+  page: ImportedPage,
+  email: string,
+  dimensions: ImageDimensions = {},
+): string {
   const url = `${siteOrigin()}/posts/${page.id}`;
   const unsubscribe = `${siteOrigin()}/unsubscribe?email=${encodeURIComponent(email)}`;
-  const ratingLinks = [1, 3, 5].map((score) =>
-    `<div style="margin:8px 0"><a href="${escapeHtml(`${siteOrigin()}/rate?edition=${page.id}&score=${score}&token=${signedRatingToken(page.id, email)}`)}" style="text-decoration:underline">${"🔥".repeat(score)} ${(score === 1 ? "Meh" : score === 3 ? "Solid issue" : "This was gold!")}</a></div>`
-  ).join(" ");
+  const ratingLinks = [1, 3, 5]
+    .map(
+      (score) =>
+        `<div style="margin:8px 0"><a href="${escapeHtml(`${siteOrigin()}/rate?edition=${page.id}&score=${score}&token=${signedRatingToken(page.id, email)}`)}" style="text-decoration:underline">${"🔥".repeat(score)} ${score === 1 ? "Meh" : score === 3 ? "Solid issue" : "This was gold!"}</a></div>`,
+    )
+    .join(" ");
   return emailDocument(
     {
       ...page,
-      html: trackedLinks(newsletterMediaUrls(page.html, siteOrigin()), page.id, "email"),
+      html: trackedLinks(
+        newsletterMediaUrls(page.html, siteOrigin()),
+        page.id,
+        "email",
+      ),
     },
     `<hr style="margin-top:32px"><p>How was this newsletter?</p><div style="margin:16px 0">${ratingLinks}</div><p style="font-size:13px">Click a flame rating to rate this edition.</p><p style="font-size:13px;line-height:1.6">You subscribed to the Purdue Hackers newsletter.<br><a href="${escapeHtml(url)}">Read on the website</a> · <a href="${escapeHtml(unsubscribe)}">Unsubscribe</a></p>`,
+    dimensions,
   );
 }
 // Read stored bytes rather than asking the recipient to reach the import host
 // (which may be localhost or a protected preview deployment).
 export async function emailContent(page: ImportedPage, email: string) {
-  let html = messageHtml(page, email);
+  const dimensions: ImageDimensions = {};
   const attachments: InlineImage[] = [];
-  const urls = [...html.matchAll(/<img\b[^>]*\bsrc="([^"]*\/api\/newsletter-media\/([a-f\d-]+))"/g)];
+  const urls = [
+    ...newsletterMediaUrls(page.html, siteOrigin()).matchAll(
+      /<img\b[^>]*\bsrc="([^"]*\/api\/newsletter-media\/([a-f\d-]+))"/g,
+    ),
+  ];
   const included = new Set<string>();
   for (const [, url, id] of urls) {
-    if (!id || !url || !validId(id)) throw new Error("Invalid newsletter photo ID.");
+    if (!id || !url || !validId(id))
+      throw new Error("Invalid newsletter photo ID.");
     if (!included.has(id)) {
       const media = await getMedia(id);
       if (!media || media.campaignId !== page.id)
-        throw new Error("A newsletter photo is missing. Import the edition again.");
+        throw new Error(
+          "A newsletter photo is missing. Import the edition again.",
+        );
       attachments.push({
         "@odata.type": "#microsoft.graph.fileAttachment",
         name: `photo-${id}.${media.type.split("/")[1]}`,
@@ -140,13 +191,26 @@ export async function emailContent(page: ImportedPage, email: string) {
         contentId: `photo-${id}`,
         isInline: true,
       });
+      try {
+        const metadata = await sharp(
+          Buffer.from(media.body, "base64"),
+        ).metadata();
+        if (metadata.width && metadata.height)
+          dimensions[url] = { width: metadata.width, height: metadata.height };
+      } catch {
+        // Legacy media without readable dimensions still gets a column-bound
+        // numeric width. Keep its existing inline attachment behavior.
+      }
       included.add(id);
     }
-    html = html.replaceAll(`src="${url}"`, `src="cid:photo-${id}"`);
   }
+  let html = messageHtml(page, email, dimensions);
+  for (const [, url, id] of urls)
+    html = html.replaceAll(`src="${url}"`, `src="cid:photo-${id}"`);
   // Keep the JSON request below Graph's single-request limit. Optimize only
   // email copies; the website keeps the original stored photos.
-  const payloadBytes = () => Buffer.byteLength(JSON.stringify({ html, attachments }));
+  const payloadBytes = () =>
+    Buffer.byteLength(JSON.stringify({ html, attachments }));
   for (const width of [1000, 800, 600]) {
     if (payloadBytes() <= 3000000) break;
     for (const attachment of attachments) {
@@ -155,11 +219,15 @@ export async function emailContent(page: ImportedPage, email: string) {
       const source = sharp(original);
       const metadata = await source.metadata();
       const resized = source.rotate().resize({
-        width, height: width * 2, fit: "inside", withoutEnlargement: true,
+        width,
+        height: width * 2,
+        fit: "inside",
+        withoutEnlargement: true,
       });
-      const body = await (metadata.hasAlpha
-        ? resized.png({ palette: true, quality: 65 })
-        : resized.jpeg({ quality: width === 600 ? 60 : 72 })
+      const body = await (
+        metadata.hasAlpha
+          ? resized.png({ palette: true, quality: 65 })
+          : resized.jpeg({ quality: width === 600 ? 60 : 72 })
       ).toBuffer();
       if (body.length >= original.length) continue;
       attachment.contentType = metadata.hasAlpha ? "image/png" : "image/jpeg";
@@ -168,13 +236,16 @@ export async function emailContent(page: ImportedPage, email: string) {
     }
   }
   if (payloadBytes() > 3500000)
-    throw new Error("Email photos are too large to send. Reduce the photos or animated GIFs and try again.");
+    throw new Error(
+      "Email photos are too large to send. Reduce the photos or animated GIFs and try again.",
+    );
   return { html, attachments };
 }
 export async function sendTest(id: string, email: string): Promise<void> {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254)
     throw new Error("Enter a valid test email address.");
-  const page = await campaign(id);
+  let page = await campaign(id);
+  if (await getNotionSource(id)) page = await refreshEdition(id);
   const content = await emailContent(page, email);
   await sendEmail(
     await graphAccessToken(),
@@ -217,23 +288,41 @@ export async function progress(id: string) {
 }
 export async function startDelivery(id: string): Promise<void> {
   await locked(`edition:${id}`, async () => {
-    const page = await campaign(id);
+    let page = await campaign(id);
     if (!page.publishedAt)
       throw new Error("Publish the edition before sending it.");
     if (await getAudience(id)) return;
     await graphAccessToken(); // Do not freeze the audience if the sender is not connected.
+    if (await getNotionSource(id)) page = await refreshNotionContent(page);
+    // Validate all inline assets and Graph payload limits before capturing the audience.
+    await emailContent(page, "newsletter-validation@example.com");
     const emails = await getRecipients();
-    await createAudience(id, emails);
+    await createAudience(id, emails, page);
   });
 }
 // One recipient per request keeps work inside the serverless deadline. The browser
 // continues while open; after a closed tab the durable cursor resumes on demand.
 export async function sendNext(id: string): Promise<void> {
   await locked(`edition:${id}`, async () => {
-    const page = await campaign(id);
+    let page = await campaign(id);
     const audience = await getAudience(id);
     if (!audience || !page.publishedAt)
       throw new Error("Start delivery from a published edition first.");
+    const revision = (
+      await sql({
+        sql: "SELECT title,html FROM newsletter_delivery_content WHERE edition_id=?",
+        args: [id],
+      })
+    ).rows[0];
+    if (!revision)
+      throw new Error(
+        "Delivery content is missing. Run newsletter:setup before resuming.",
+      );
+    page = {
+      ...page,
+      title: String(revision.title),
+      html: String(revision.html),
+    };
     const states = await getDeliveries(id);
     // Unconfirmed or rejected mail needs a human decision before continuing.
     if (
@@ -255,7 +344,13 @@ export async function sendNext(id: string): Promise<void> {
     const token = await graphAccessToken();
     if (!(await claimDelivery(id, email, at))) return;
     try {
-      await sendEmail(token, email, page.title, content.html, content.attachments);
+      await sendEmail(
+        token,
+        email,
+        page.title,
+        content.html,
+        content.attachments,
+      );
     } catch (error) {
       const state: Delivery = {
         status:

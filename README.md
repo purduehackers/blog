@@ -13,7 +13,7 @@ pnpm install
 pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). You can preview MDX posts and work on the site without newsletter credentials. Published newsletter imports require a database connection.
+Open [http://localhost:3000](http://localhost:3000). Markdown and MDX posts work without newsletter credentials. To preview the RSS feed or work on newsletter features locally, set up the SQLite database described in the [newsletter maintainer guide](docs/newsletter.md).
 
 Run `pnpm test` for the test suite and `pnpm build` for Astro checks and the production build.
 
@@ -23,7 +23,7 @@ Run `pnpm test` for the test suite and `pnpm build` for Astro checks and the pro
 - [`public/posts/`](public/posts/) contains post images. Put new images in a folder named after the post slug.
 - [`src/pages/`](src/pages/) and [`src/components/`](src/components/) contain the Astro routes and shared UI.
 
-Newsletter editions are imported from Notion through `/admin`. See the [newsletter maintainer guide](docs/newsletter.md) for setup, publishing, and sending.
+Organizers import newsletter editions from Notion through `/admin`. The blog stores these editions in Turso and serves published editions at `/posts/<edition-id>`. See the [newsletter maintainer guide](docs/newsletter.md) for setup, publishing, and sending.
 
 ## Credits
 

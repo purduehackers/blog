@@ -234,6 +234,8 @@ export async function deleteEdition(id: string): Promise<void> {
   await batch(
     [
       ...[
+        "newsletter_sources",
+        "newsletter_delivery_content",
         "newsletter_recipients",
         "newsletter_audiences",
         "newsletter_clicks",
@@ -259,14 +261,14 @@ export async function getEditions(
 ): Promise<EditionSummary[]> {
   const result = await sql(
     publishedOnly
-      ? "SELECT id,notion_id,title,created_at,created_by,published_at,instr(html,'<div data-notion-layout=\"preserve\">')=1 AS preserve_layout FROM newsletter_editions WHERE published_at IS NOT NULL ORDER BY published_at DESC,id LIMIT 100"
-      : "SELECT id,notion_id,title,created_at,created_by,published_at,instr(html,'<div data-notion-layout=\"preserve\">')=1 AS preserve_layout FROM newsletter_editions ORDER BY created_at DESC,id LIMIT 100",
+      ? "SELECT id,notion_id,title,created_at,created_by,published_at,instr(html,'<div data-notion-layout=\"preserve\">')=1 AS preserve_layout FROM newsletter_editions WHERE published_at IS NOT NULL ORDER BY published_at DESC,id"
+      : "SELECT id,notion_id,title,created_at,created_by,published_at,instr(html,'<div data-notion-layout=\"preserve\">')=1 AS preserve_layout FROM newsletter_editions ORDER BY created_at DESC,id",
   );
   return result.rows.map(editionSummary);
 }
 export async function saveMedia(id: string, media: StoredMedia): Promise<void> {
   await sql({
-    sql: "INSERT INTO newsletter_media(id,campaign_id,content_type,body) VALUES (?,?,?,?)",
+    sql: "INSERT OR IGNORE INTO newsletter_media(id,campaign_id,content_type,body) VALUES (?,?,?,?)",
     args: [id, media.campaignId, media.type, Buffer.from(media.body, "base64")],
   });
 }
@@ -306,10 +308,18 @@ export async function getAudience(id: string): Promise<Audience | null> {
 export async function createAudience(
   id: string,
   emails: string[],
+  content?: ImportedPage,
 ): Promise<void> {
+  const frozen = content ?? (await getEdition(id));
+  if (!frozen) throw new Error("Edition not found.");
   // Both the audience and all recipients commit together, even for an empty list.
   // A duplicate start fails the insert; it cannot append new recipients.
   const statements: InStatement[] = [
+    {
+      sql: `INSERT INTO newsletter_delivery_content(edition_id,title,html,frozen_at)
+        SELECT id,?, ?,? FROM newsletter_editions WHERE id=?`,
+      args: [frozen.title, frozen.html, new Date().toISOString(), id],
+    },
     {
       sql: "INSERT INTO newsletter_audiences(edition_id,started_at) VALUES (?,?)",
       args: [id, new Date().toISOString()],

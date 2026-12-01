@@ -4,7 +4,10 @@ import { getCollection } from "astro:content";
 import BlogPost from "layouts/BlogPost.astro";
 import createArticleComponents from "lib/components";
 import { validId } from "../../lib/admin/campaigns";
-import { getEdition } from "../../lib/admin/store";
+import { publicEdition } from "../../lib/admin/live-content";
+import { contentRevision } from "../../lib/admin/revision";
+import { cachePublicContent, editionTag } from "../../lib/admin/content-cache";
+import type { ImportedPage } from "../../lib/admin/notion";
 import { imageLayout } from "../../lib/admin/image-layout";
 import { newsletterMediaUrls } from "../../lib/admin/media-urls";
 import "../../styles/notion-images.css";
@@ -12,9 +15,23 @@ export const prerender = false;
 const slug = Astro.params.slug || "";
 const posts = await getCollection("blog", ({ data }) => data.type === "blog");
 const post = posts.find((entry) => entry.slug === slug);
-const page = !post && validId(slug) ? await getEdition(slug) : null;
+let page: ImportedPage | null = null;
+try {
+  page = !post && validId(slug) ? await publicEdition(slug) : null;
+} catch {
+  return new Response(
+    "This newsletter is temporarily unavailable. Please try again shortly.",
+    {
+      status: 503,
+      headers: { "Cache-Control": "no-store" },
+    },
+  );
+}
 if (!post && !page?.publishedAt)
-  return new Response("Post not found", { status: 404 });
+  return new Response("Post not found", {
+    status: 404,
+    headers: { "Cache-Control": "no-store" },
+  });
 const data = post?.data ?? {
   title: page!.title,
   description: "News, projects, and what’s coming up at Purdue Hackers.",
@@ -25,7 +42,9 @@ const data = post?.data ?? {
 const rendered = post && !post.data.externalUrl ? await post.render() : null;
 const Content = rendered?.Content;
 const components = createArticleComponents(rendered?.headings ?? []);
-Astro.response.headers.set("Cache-Control", "public, max-age=60, s-maxage=60");
+cachePublicContent(Astro.response.headers, editionTag(slug));
+if (page)
+  Astro.response.headers.set("X-Newsletter-Revision", contentRevision(page));
 ---
 
 <BlogPost {...data} slug={slug} image={page ? "/og/blog.png" : undefined}>

@@ -23,6 +23,17 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS newsletter_media (
     id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL, content_type TEXT NOT NULL, body BLOB NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS newsletter_sources (
+    edition_id TEXT PRIMARY KEY REFERENCES newsletter_editions(id),
+    title_override TEXT, refreshed_at TEXT, last_error TEXT
+  )`,
+  `CREATE TABLE IF NOT EXISTS newsletter_delivery_content (
+    edition_id TEXT PRIMARY KEY REFERENCES newsletter_editions(id),
+    title TEXT NOT NULL, html TEXT NOT NULL, frozen_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS newsletter_cache_invalidations (
+    edition_id TEXT PRIMARY KEY, remove_cached INTEGER NOT NULL, version TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS newsletter_credentials (
     provider TEXT PRIMARY KEY, refresh_token TEXT NOT NULL, access_token TEXT NOT NULL,
     expires_at INTEGER NOT NULL, email TEXT NOT NULL
@@ -50,6 +61,11 @@ const schema = [
   `INSERT OR IGNORE INTO newsletter_schema_migrations(version, applied_at) VALUES (1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
   `INSERT OR IGNORE INTO newsletter_schema_migrations(version, applied_at) VALUES (3, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
   `INSERT OR IGNORE INTO newsletter_schema_migrations(version, applied_at) VALUES (2, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
+  // Existing sends must keep using the revision present when upgrading.
+  `INSERT OR IGNORE INTO newsletter_delivery_content(edition_id,title,html,frozen_at)
+    SELECT e.id,e.title,e.html,a.started_at FROM newsletter_editions e
+    JOIN newsletter_audiences a ON a.edition_id=e.id`,
+  `INSERT OR IGNORE INTO newsletter_schema_migrations(version, applied_at) VALUES (4, strftime('%Y-%m-%dT%H:%M:%fZ','now'))`,
 ];
 
 // Explicit, idempotent setup; page requests never create or modify the schema.

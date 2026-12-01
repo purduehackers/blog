@@ -16,6 +16,7 @@ import {
 } from "react-feather";
 import type { ImportedPage } from "../lib/admin/notion";
 import type { progress } from "../lib/admin/campaigns";
+import type { NotionSource } from "../lib/admin/live-content";
 import "../styles/newsletter-admin.css";
 import { isPreservedLayout, imageLayout } from "../lib/admin/image-layout";
 import { newsletterMediaUrls } from "../lib/admin/media-urls";
@@ -29,6 +30,7 @@ interface Result {
   clicks: Awaited<ReturnType<typeof clickSummary>>;
   ratings: Awaited<ReturnType<typeof ratingSummary>>;
   message?: string;
+  source?: NotionSource | null;
 }
 const editionViews = [
   { id: "preview", label: "Preview", Icon: Eye },
@@ -44,6 +46,7 @@ export default function NewsletterAdmin() {
   const [loadingEditions, setLoadingEditions] = useState(true);
   const [openingEdition, setOpeningEdition] = useState<string>();
   const [page, setPage] = useState<ImportedPage>();
+  const [source, setSource] = useState<NotionSource | null>(null);
   const [delivery, setDelivery] = useState<Progress>();
   const [clicks, setClicks] = useState<Result["clicks"]>();
   const [ratings, setRatings] = useState<Result["ratings"]>();
@@ -96,6 +99,7 @@ export default function NewsletterAdmin() {
   }
   function update(data: Result) {
     updatePage(data.page);
+    setSource(data.source ?? null);
     updateStats(data);
     if (data.message) setMessage(data.message);
   }
@@ -108,13 +112,16 @@ export default function NewsletterAdmin() {
     setError("");
     try {
       const [previewResult, statsResult] = await Promise.allSettled([
-        request<Pick<Result, "page">>("preview", {}, id).then(({ page }) => {
-          updatePage(page);
-          setOpeningEdition(undefined);
-          setDelivery(undefined);
-          setRatings(undefined);
-          setClicks(undefined);
-        }),
+        request<Pick<Result, "page" | "source">>("preview", {}, id).then(
+          ({ page, source }) => {
+            updatePage(page);
+            setSource(source ?? null);
+            setOpeningEdition(undefined);
+            setDelivery(undefined);
+            setRatings(undefined);
+            setClicks(undefined);
+          },
+        ),
         request<Omit<Result, "page">>("stats", {}, id),
       ]);
       if (previewResult.status === "rejected") throw previewResult.reason;
@@ -633,13 +640,37 @@ export default function NewsletterAdmin() {
                       onClick={() => void run("reimport")}
                     >
                       <RefreshCw size={14} aria-hidden="true" />
-                      {reimporting ? "Reimporting…" : "Reimport from Notion"}
+                      {reimporting ? "Refreshing…" : "Refresh from Notion"}
                     </button>
+                    {source && (
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => void run("disconnect")}
+                      >
+                        Use saved copy
+                      </button>
+                    )}
+                    {page.publishedAt && (
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => void run("unpublish")}
+                      >
+                        Unpublish
+                      </button>
+                    )}
                   </div>
                 </div>
                 {page.publishedAt && (
                   <p className="preview-hint" id="reimport-hint">
-                    Reimporting updates the live edition at the same link.
+                    {source
+                      ? "Edits in Notion update this published edition automatically each day. Refresh to update it sooner."
+                      : "This edition uses a saved copy. Refresh to enable automatic daily updates from Notion."}
+                    {source?.refreshedAt && (
+                      <> Last refreshed {formatDate(source.refreshedAt)}.</>
+                    )}
+                    {source?.lastError && <> {source.lastError}</>}
                   </p>
                 )}
                 <div

@@ -15,6 +15,10 @@ import type { APIContext } from "astro";
 import { exchangeIdCode } from "../src/lib/admin/id-token.ts";
 import { AdminSetupError, siteOrigin } from "../src/lib/admin/config.ts";
 import { newsletterMediaUrls } from "../src/lib/admin/media-urls.ts";
+import { connectNotionSource, getNotionSource, publicEdition, refreshEdition } from "../src/lib/admin/live-content.ts";
+import { authorizedRefresh, refreshManifest, refreshPublishedEdition } from "../src/lib/admin/refresh-worker.ts";
+import { cachePublicContent, invalidateContent } from "../src/lib/admin/content-cache.ts";
+import { disconnectNotion, unpublishNewsletter } from "../src/lib/admin/campaigns.ts";
 import {
   identity,
   requireAdmin,
@@ -95,6 +99,7 @@ function environment() {
     NOTION_DATABASE_ID: "database",
     NOTION_EMAIL_PROPERTY: "Email",
     NOTION_NAME_PROPERTY: "Name",
+    VERCEL_ENV: "",
   });
 }
 async function harness(t: TestContext) {
@@ -1218,10 +1223,10 @@ test("layout imports preserve columns, headings and colors through saving and em
   assert.ok(!imageLayout(standard.html).includes('class="notion-gallery'));
   const newsletterEmail = emailDocument(standard);
   assert.match(newsletterEmail, /class="notion-columns"/);
-  assert.match(newsletterEmail, /width:40%/);
+  assert.match(newsletterEmail, /class="notion-column"[^>]*width="40%"/);
   assert.match(newsletterEmail, /max-height:320px/);
-  assert.match(newsletterEmail, /max-width:420px/);
-  assert.match(newsletterEmail, /font-size:13px;line-height:1.5;color:#695e72;text-align:center/);
+  assert.match(newsletterEmail, /class="email-photo"/);
+  assert.match(newsletterEmail, /font-size:13px;line-height:150%;color:#695e72;text-align:center/);
   assert.equal((newsletterEmail.match(/<img /g) || []).length, 3);
   assert.ok(!newsletterEmail.includes('class="notion-gallery'));
   assert.ok(newsletterEmail.indexOf("one.png") < newsletterEmail.indexOf("Between photos"));
@@ -1237,4 +1242,260 @@ test("layout imports preserve columns, headings and colors through saving and em
   await saveDraft(layout);
   assert.equal((await campaign(layout.id)).importMode, "notion-layout");
   assert.equal((await getEditions(false))[0]?.importMode, "notion-layout");
+});
+
+test("inline email photos carry column-bound pixel dimensions before CID attachment replacement", async (t) => {
+  await harness(t);
+  const mediaId = "6c7069f8-9d03-42b4-b75d-bb8f01fd1424";
+  const bytes = await sharp({ create: { width: 1000, height: 2000, channels: 3, background: "blue" } }).png().toBuffer();
+  await saveMedia(mediaId, { campaignId: id, type: "image/png", body: bytes.toString("base64") });
+  const html = `<div data-newsletter-layout="source"><table class="notion-columns"><tbody><tr><td class="notion-column" style="width:40%;padding:0 10px"><figure><img src="/api/newsletter-media/${mediaId}"></figure></td><td class="notion-column" style="width:60%;padding:0 10px"><p>Text beside the photo</p></td></tr></tbody></table></div>`;
+  const content = await emailContent({ ...page, html }, "reader@example.com");
+  assert.match(content.html, /<img[^>]*src="cid:photo-[^"]+"[^>]*width="160" height="320"/);
+  assert.equal(content.attachments.length, 1);
+  assert.equal(content.attachments[0]!.contentBytes, bytes.toString("base64"));
+  assert.match(content.html, /Text beside the photo/);
+});
+
+test("live public editions refresh Notion, retain publication identity, and never expose drafts", async (t) => {
+  const h = await harness(t);
+  await saveDraft(page);
+  await connectNotionSource(id, null);
+  assert.equal(await publicEdition(id), null);
+  assert.equal(await refreshPublishedEdition(id), null);
+  await publish(id);
+  const original = (await getEdition(id))!;
+  const before = h.calls.length;
+  assert.equal((await publicEdition(id))!.html, original.html);
+  assert.equal(h.calls.length, before); // Fresh scheduled snapshot needs no upstream work.
+  h.blocks([
+    {
+      id: "new",
+      type: "paragraph",
+      has_children: false,
+      paragraph: { rich_text: [{ plain_text: "Updated in Notion" }] },
+    },
+  ]);
+  await sql(
+    "UPDATE newsletter_sources SET refreshed_at='2000-01-01T00:00:00Z'",
+  );
+  const refreshed = (await publicEdition(id))!;
+  assert.match(refreshed.html, /Updated in Notion/);
+  assert.equal(refreshed.title, "Edition One");
+  assert.equal(refreshed.publishedAt, original.publishedAt);
+  assert.equal(refreshed.createdAt, original.createdAt);
+  assert.deepEqual(await refreshManifest(), [id]);
+  await renameNewsletter(id, "An editorial title");
+  await refreshEdition(id);
+  assert.equal((await getEdition(id))!.title, "An editorial title");
+});
+
+test("Notion refresh retries a short 429 but refuses waits beyond the function budget", async (t) => {
+  await harness(t);
+  const original = globalThis.fetch;
+  let attempts = 0;
+  let retryAfter = "0";
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input).includes("/pages/") && ++attempts === 1)
+      return new Response(null, { status: 429, headers: { "Retry-After": retryAfter } });
+    return original(input, init);
+  });
+  await importNotionPage(page.notionId, "organizer");
+  assert.equal(attempts, 2);
+  attempts = 0;
+  retryAfter = "120";
+  await assert.rejects(importNotionPage(page.notionId, "organizer"), /429/);
+  assert.equal(attempts, 1);
+});
+
+test("refresh manifests include the entire archive beyond the former 100-edition limit", async (t) => {
+  await harness(t);
+  await database().batch(Array.from({ length: 105 }, (_, index) => ({
+    sql: "INSERT INTO newsletter_editions VALUES (?,?,?,?,?,?,?)",
+    args: [`edition-${index}`, page.notionId, page.title, page.html, page.createdAt, page.createdBy, page.createdAt],
+  })), "write");
+  assert.equal((await refreshManifest()).length, 105);
+});
+
+test("failed live refresh preserves the previous revision and saved-copy rollback works offline", async (t) => {
+  const h = await harness(t);
+  await saveDraft(page);
+  await publish(id);
+  await connectNotionSource(id, page.title);
+  await sql(
+    "UPDATE newsletter_sources SET refreshed_at='2000-01-01T00:00:00Z'",
+  );
+  h.failNotion();
+  await assert.rejects(publicEdition(id), /Notion/);
+  assert.equal((await getEdition(id))!.html, page.html);
+  assert.match((await getNotionSource(id))!.lastError!, /previous revision/);
+  await disconnectNotion(id);
+  assert.equal((await publicEdition(id))!.html, page.html);
+  await unpublishNewsletter(id);
+  assert.equal(await publicEdition(id), null);
+  assert.deepEqual(await refreshManifest(), []);
+});
+
+test("signed image URLs reuse permanent copies and replaced block revisions keep old media", async (t) => {
+  const h = await harness(t);
+  let revision = "2026-11-01T00:00:00Z";
+  let signature = "first";
+  const blocks = () => [
+    {
+      id: "image",
+      type: "image",
+      has_children: false,
+      last_edited_time: revision,
+      image: {
+        type: "file",
+        file: {
+          url: `https://files.notion-static.com/photo.png?signature=${signature}`,
+        },
+      },
+    },
+  ];
+  h.blocks(blocks());
+  const first = await importNotionPage(
+    page.notionId,
+    "organizer",
+    "newsletter",
+    { id },
+  );
+  const downloads = () =>
+    h.calls.filter((call) => call.url.includes("files.notion-static.com"))
+      .length;
+  assert.equal(downloads(), 1);
+  signature = "renewed";
+  h.blocks(blocks());
+  const second = await importNotionPage(
+    page.notionId,
+    "organizer",
+    "newsletter",
+    { id },
+  );
+  assert.equal(second.html, first.html);
+  assert.equal(downloads(), 1);
+  revision = "2026-11-02T00:00:00Z";
+  h.blocks(blocks());
+  const third = await importNotionPage(
+    page.notionId,
+    "organizer",
+    "newsletter",
+    { id },
+  );
+  assert.notEqual(third.html, first.html);
+  assert.equal(downloads(), 2);
+  assert.equal(
+    (await sql("SELECT COUNT(*) AS count FROM newsletter_media")).rows[0]!
+      .count,
+    2,
+  );
+});
+
+test("delivery freezes title and body across website refreshes, renames, and schema reruns", async (t) => {
+  const h = await harness(t);
+  await h.ready();
+  await sendNext(id);
+  await renameNewsletter(id, "Changed subject");
+  await reimportNewsletter(id);
+  await migrateDatabase(database());
+  await sendNext(id);
+  assert.equal(h.sends().length, 2);
+  for (const call of h.sends()) {
+    const message = JSON.parse(String(call.init?.body)).message;
+    assert.equal(message.subject, page.title);
+    assert.match(message.body.content, /Hello!/);
+    assert.ok(!message.body.content.includes("Hello &lt;script&gt;"));
+  }
+  assert.notEqual((await getEdition(id))!.html, page.html);
+});
+
+test("migration backfills existing deliveries once without replacing frozen content", async (t) => {
+  const h = await harness(t);
+  await h.ready();
+  await sql("DELETE FROM newsletter_delivery_content");
+  await migrateDatabase(database());
+  await renameNewsletter(id, "Later title");
+  await migrateDatabase(database());
+  assert.equal(
+    (await sql("SELECT title FROM newsletter_delivery_content")).rows[0]!.title,
+    page.title,
+  );
+});
+
+test("refresh worker authorization fails closed including Unicode and unpublished IDs", async (t) => {
+  await harness(t);
+  const previous = process.env.NEWSLETTER_REFRESH_SECRET;
+  t.after(() => {
+    if (previous === undefined) delete process.env.NEWSLETTER_REFRESH_SECRET;
+    else process.env.NEWSLETTER_REFRESH_SECRET = previous;
+  });
+  process.env.NEWSLETTER_REFRESH_SECRET = "s".repeat(32);
+  const request = (value: string) =>
+    new Request("https://blog.example.com/api/newsletter-refresh", {
+      headers: { authorization: value },
+    });
+  assert.equal(authorizedRefresh(request(`Bearer ${"s".repeat(32)}`)), true);
+  assert.equal(authorizedRefresh(request(`Bearer ${"é".repeat(32)}`)), false);
+  assert.equal(authorizedRefresh(request("Bearer wrong")), false);
+  process.env.NEWSLETTER_REFRESH_SECRET = "";
+  assert.equal(authorizedRefresh(request("Bearer ")), false);
+  await saveDraft(page);
+  assert.equal(await refreshPublishedEdition(id), null);
+});
+
+test("public cache tags invalidate only production and warming sends no private headers", async (t) => {
+  await harness(t);
+  const headers = new Headers();
+  cachePublicContent(headers, "newsletter-test");
+  assert.match(
+    headers.get("cache-control")!,
+    /s-maxage=86400.*stale-while-revalidate/,
+  );
+  assert.equal(headers.get("vercel-cache-tag"), "newsletter-test");
+  const calls: { url: string; headers: Headers; body?: BodyInit | null }[] = [];
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        headers: new Headers(init?.headers),
+        body: init?.body ?? null,
+      });
+      return new Response("okay");
+    },
+  );
+  process.env.NEWSLETTER_VERCEL_TOKEN = "test-token";
+  process.env.VERCEL_PROJECT_ID = "project";
+  process.env.VERCEL_ENV = "preview";
+  await invalidateContent(id);
+  assert.equal(calls.length, 0);
+  process.env.VERCEL_ENV = "production";
+  t.after(() => {
+    process.env.VERCEL_ENV = "";
+  });
+  await invalidateContent(id);
+  assert.match(calls[0]!.url, /invalidate-by-tags\?projectIdOrName=project/);
+  assert.deepEqual(JSON.parse(String(calls[0]!.body)).tags, [
+    "newsletter-list",
+    `newsletter-${id}`,
+  ]);
+  assert.equal(calls.length, 4);
+  assert.ok(
+    calls
+      .slice(1)
+      .every(
+        (call) =>
+          !call.headers.has("authorization") && !call.headers.has("cookie"),
+      ),
+  );
+  await invalidateContent(id, true);
+  assert.match(calls[4]!.url, /dangerously-delete-by-tags/);
+  process.env.NEWSLETTER_VERCEL_TOKEN = "";
+  await assert.rejects(invalidateContent(id), /Configure/);
+  assert.deepEqual(await refreshManifest(), [id]); // Deleted content still has a retryable purge.
+  process.env.NEWSLETTER_VERCEL_TOKEN = "test-token";
+  await invalidateContent(id, true);
+  assert.deepEqual(await refreshManifest(), []);
 });

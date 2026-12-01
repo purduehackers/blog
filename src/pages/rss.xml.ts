@@ -1,6 +1,8 @@
 import rss from "@astrojs/rss";
 import type { APIRoute } from "astro";
 import { loadBlogPosts } from "../lib/blog-posts";
+import { cachePublicContent, listingTag } from "../lib/admin/content-cache";
+import { listingRevision } from "../lib/admin/revision";
 export const prerender = false;
 import { SITE_TITLE, SITE_DESCRIPTION } from "../consts";
 
@@ -33,6 +35,7 @@ export const GET: APIRoute = async ({ site }) => {
         `/${post.data.type === "vip-newsletter" ? "vip-newsletter" : "posts"}/${post.slug}/`,
     })),
   });
-  response.headers.set("Cache-Control", "public, max-age=60, s-maxage=60");
+  cachePublicContent(response.headers, listingTag);
+  response.headers.set("X-Newsletter-Revision", listingRevision(sorted_posts));
   return response;
 };

@@ -11,8 +11,9 @@
     "astro": "astro",
     "newsletter:connect": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/capture-microsoft-token.ts",
     "newsletter:test-email": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/send-test-email.ts",
-    "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "newsletter:setup": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/setup-newsletter-database.ts"
+    "test": "node --experimental-strip-types --test tests/*.test.ts tests/*.test.mjs",
+    "newsletter:setup": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --experimental-strip-types scripts/setup-newsletter-database.ts",
+    "newsletter:refresh": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/refresh-newsletter-cache.mjs"
   },
   "engines": {
     "node": "22.x"
