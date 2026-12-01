@@ -52,10 +52,9 @@ fall back to a generated avatar. No ID account is needed.
 Place local images in `public/posts/<post-name>/` and reference them from the
 site root, such as `/posts/hello/project.jpg`.
 
-Cards and article headers use text by default. To add a cover, set both
-`coverImage` and `coverImageAlt`; covers receive a grayscale treatment blended
-with the brand accent. Images from the article body are never automatically
-selected as covers.
+Set `coverImage` and `coverImageAlt` to show a cover in the article header and
+in the featured slot on the homepage. The featured slot blends the grayscale
+cover with the brand accent. Standard post cards use text.
 
 ## External posts
 

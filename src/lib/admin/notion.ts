@@ -1,18 +1,11 @@
 import { randomUUID, createHash } from "node:crypto";
 import sharp from "sharp";
-import { isPreservedLayout, imageLayout } from "./image-layout.ts";
+import { escapeHtml } from "./html.ts";
+export { escapeHtml } from "./html.ts";
+export { emailDocument } from "./email-document.ts";
 import { getNewsletterConfig } from "../notion-mailing-list.ts";
 import { saveMedia, getMedia } from "./store.ts";
 
-export function escapeHtml(value: string): string {
-  return value.replace(
-    /[&<>"']/g,
-    (char) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        char
-      ]!,
-  );
-}
 export function safeUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
@@ -575,31 +568,4 @@ export async function importNotionPage(
     createdAt: new Date().toISOString(),
     createdBy,
   };
-}
-export function emailDocument(page: ImportedPage, footer = ""): string {
-  // Style at delivery time so saved editions receive the same email formatting.
-  const content = isPreservedLayout(page.html)
-    ? page.html
-    : imageLayout(page.html)
-        .replace(/<h([2-4])\b[^>]*>/g, (_, level: string) => {
-          const size = { "2": 32, "3": 26, "4": 22 }[level];
-          return `<h${level} style="margin:32px 0 14px;font-size:${size}px;line-height:1.25;font-weight:700">`;
-        })
-        .replace(/<img\b[^>]*>/g, (img) => {
-          const style =
-            "display:block;width:auto;max-width:100%;height:auto;max-height:320px;margin:0 auto;border:0";
-          // A width attribute also bounds images in clients with limited CSS support.
-          return img
-            .replace(/\s(?:style|width|height)="[^"]*"/g, "")
-            .replace(/>$/, ` width="420" style="${style}">`);
-        })
-        .replace(
-          /<figure\b[^>]*>/g,
-          '<figure style="max-width:420px;margin:20px auto">',
-        )
-        .replace(
-          /<figcaption\b[^>]*>/g,
-          '<figcaption style="margin-top:8px;font-size:13px;line-height:1.5;color:#695e72;text-align:center">',
-        );
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(page.title)}</title><style>@media(max-width:600px){.notion-columns,.notion-columns tbody,.notion-columns tr,.notion-column,.notion-gallery,.notion-gallery tbody,.notion-gallery tr,.notion-gallery-cell{display:block!important;width:100%!important;box-sizing:border-box}.notion-gallery-cell{padding:12px 0!important}}</style></head><body style="margin:0;color:#241632;font-family:Arial,sans-serif;font-size:16px;line-height:1.65"><main style="max-width:640px;margin:auto;padding:32px 20px"><p style="font-size:13px;letter-spacing:2px;text-transform:uppercase;color:#6b21a8">Purdue Hackers / Newsletter</p><h1 style="margin:16px 0 28px;font-size:40px;line-height:1.15;font-weight:700">${escapeHtml(page.title)}</h1>${content}${footer}</main></body></html>`;
 }

@@ -1223,10 +1223,10 @@ test("layout imports preserve columns, headings and colors through saving and em
   assert.ok(!imageLayout(standard.html).includes('class="notion-gallery'));
   const newsletterEmail = emailDocument(standard);
   assert.match(newsletterEmail, /class="notion-columns"/);
-  assert.match(newsletterEmail, /width:40%/);
+  assert.match(newsletterEmail, /class="notion-column"[^>]*width="40%"/);
   assert.match(newsletterEmail, /max-height:320px/);
-  assert.match(newsletterEmail, /max-width:420px/);
-  assert.match(newsletterEmail, /font-size:13px;line-height:1.5;color:#695e72;text-align:center/);
+  assert.match(newsletterEmail, /class="email-photo"/);
+  assert.match(newsletterEmail, /font-size:13px;line-height:150%;color:#695e72;text-align:center/);
   assert.equal((newsletterEmail.match(/<img /g) || []).length, 3);
   assert.ok(!newsletterEmail.includes('class="notion-gallery'));
   assert.ok(newsletterEmail.indexOf("one.png") < newsletterEmail.indexOf("Between photos"));
@@ -1242,6 +1242,19 @@ test("layout imports preserve columns, headings and colors through saving and em
   await saveDraft(layout);
   assert.equal((await campaign(layout.id)).importMode, "notion-layout");
   assert.equal((await getEditions(false))[0]?.importMode, "notion-layout");
+});
+
+test("inline email photos carry column-bound pixel dimensions before CID attachment replacement", async (t) => {
+  await harness(t);
+  const mediaId = "6c7069f8-9d03-42b4-b75d-bb8f01fd1424";
+  const bytes = await sharp({ create: { width: 1000, height: 2000, channels: 3, background: "blue" } }).png().toBuffer();
+  await saveMedia(mediaId, { campaignId: id, type: "image/png", body: bytes.toString("base64") });
+  const html = `<div data-newsletter-layout="source"><table class="notion-columns"><tbody><tr><td class="notion-column" style="width:40%;padding:0 10px"><figure><img src="/api/newsletter-media/${mediaId}"></figure></td><td class="notion-column" style="width:60%;padding:0 10px"><p>Text beside the photo</p></td></tr></tbody></table></div>`;
+  const content = await emailContent({ ...page, html }, "reader@example.com");
+  assert.match(content.html, /<img[^>]*src="cid:photo-[^"]+"[^>]*width="160" height="320"/);
+  assert.equal(content.attachments.length, 1);
+  assert.equal(content.attachments[0]!.contentBytes, bytes.toString("base64"));
+  assert.match(content.html, /Text beside the photo/);
 });
 
 test("live public editions refresh Notion, retain publication identity, and never expose drafts", async (t) => {

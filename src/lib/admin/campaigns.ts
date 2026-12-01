@@ -39,6 +39,7 @@ import {
 } from "./live-content.ts";
 import { invalidateContent } from "./content-cache.ts";
 import { sql, batch } from "./database.ts";
+import type { ImageDimensions } from "./email-images.ts";
 
 export type DeliveryStatus =
   | "accepted"
@@ -136,7 +137,11 @@ export async function unpublishNewsletter(id: string): Promise<void> {
   });
   await invalidateContent(id, true);
 }
-export function messageHtml(page: ImportedPage, email: string): string {
+export function messageHtml(
+  page: ImportedPage,
+  email: string,
+  dimensions: ImageDimensions = {},
+): string {
   const url = `${siteOrigin()}/posts/${page.id}`;
   const unsubscribe = `${siteOrigin()}/unsubscribe?email=${encodeURIComponent(email)}`;
   const ratingLinks = [1, 3, 5]
@@ -155,15 +160,16 @@ export function messageHtml(page: ImportedPage, email: string): string {
       ),
     },
     `<hr style="margin-top:32px"><p>How was this newsletter?</p><div style="margin:16px 0">${ratingLinks}</div><p style="font-size:13px">Click a flame rating to rate this edition.</p><p style="font-size:13px;line-height:1.6">You subscribed to the Purdue Hackers newsletter.<br><a href="${escapeHtml(url)}">Read on the website</a> · <a href="${escapeHtml(unsubscribe)}">Unsubscribe</a></p>`,
+    dimensions,
   );
 }
 // Read stored bytes rather than asking the recipient to reach the import host
 // (which may be localhost or a protected preview deployment).
 export async function emailContent(page: ImportedPage, email: string) {
-  let html = messageHtml(page, email);
+  const dimensions: ImageDimensions = {};
   const attachments: InlineImage[] = [];
   const urls = [
-    ...html.matchAll(
+    ...newsletterMediaUrls(page.html, siteOrigin()).matchAll(
       /<img\b[^>]*\bsrc="([^"]*\/api\/newsletter-media\/([a-f\d-]+))"/g,
     ),
   ];
@@ -185,10 +191,22 @@ export async function emailContent(page: ImportedPage, email: string) {
         contentId: `photo-${id}`,
         isInline: true,
       });
+      try {
+        const metadata = await sharp(
+          Buffer.from(media.body, "base64"),
+        ).metadata();
+        if (metadata.width && metadata.height)
+          dimensions[url] = { width: metadata.width, height: metadata.height };
+      } catch {
+        // Legacy media without readable dimensions still gets a column-bound
+        // numeric width. Keep its existing inline attachment behavior.
+      }
       included.add(id);
     }
-    html = html.replaceAll(`src="${url}"`, `src="cid:photo-${id}"`);
   }
+  let html = messageHtml(page, email, dimensions);
+  for (const [, url, id] of urls)
+    html = html.replaceAll(`src="${url}"`, `src="cid:photo-${id}"`);
   // Keep the JSON request below Graph's single-request limit. Optimize only
   // email copies; the website keeps the original stored photos.
   const payloadBytes = () =>
