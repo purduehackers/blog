@@ -5,6 +5,8 @@ import { AdminError } from "../../../lib/admin/auth";
 import {
   campaign,
   deleteNewsletter,
+  disconnectNotion,
+  unpublishNewsletter,
   listEditions,
   progress,
   publish,
@@ -20,6 +22,10 @@ import {
 import { importNotionPage } from "../../../lib/admin/notion";
 import { sender } from "../../../lib/admin/config";
 import { getMicrosoftCredential } from "../../../lib/admin/store";
+import {
+  connectNotionSource,
+  getNotionSource,
+} from "../../../lib/admin/live-content";
 
 export const prerender = false;
 function json(value: unknown, status = 200) {
@@ -62,7 +68,14 @@ export const POST: APIRoute = async ({ request, locals }) => {
       typeof input[name] === "string" ? (input[name] as string) : "";
     const action = field("action");
     let id = field("id");
-    if (action === "preview") return json({ page: await campaign(id) });
+    if (action === "preview") {
+      // Opening an edition must not silently migrate legacy publications.
+      if (await getNotionSource(id)) await reimportNewsletter(id);
+      return json({
+        page: await campaign(id),
+        source: await getNotionSource(id),
+      });
+    }
     if (action === "import") {
       const title = field("title").trim();
       const page = await importNotionPage(
@@ -72,6 +85,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
         title ? { title } : {},
       );
       await saveDraft(page);
+      await connectNotionSource(page.id, title || null);
       id = page.id;
     } else {
       if (!validId(id)) throw new Error("Invalid edition ID.");
@@ -82,6 +96,8 @@ export const POST: APIRoute = async ({ request, locals }) => {
         return json({ deletedId: id, message: "Newsletter deleted." });
       }
       if (action === "publish") await publish(id);
+      else if (action === "disconnect") await disconnectNotion(id);
+      else if (action === "unpublish") await unpublishNewsletter(id);
       else if (action === "rename") await renameNewsletter(id, field("title"));
       else if (action === "reimport") await reimportNewsletter(id);
       else if (action === "test")
@@ -112,6 +128,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
     ]);
     return json({
       page,
+      source: action === "stats" ? undefined : await getNotionSource(id),
       progress: delivery,
       ratings,
       clicks,

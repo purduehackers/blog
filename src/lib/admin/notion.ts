@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import sharp from "sharp";
 import { isPreservedLayout, imageLayout } from "./image-layout.ts";
 import { getNewsletterConfig } from "../notion-mailing-list.ts";
-import { saveMedia } from "./store.ts";
+import { saveMedia, getMedia } from "./store.ts";
 
 export function escapeHtml(value: string): string {
   return value.replace(
@@ -121,6 +121,7 @@ interface Block {
   id: string;
   type: string;
   has_children: boolean;
+  last_edited_time?: string;
   [key: string]: unknown;
 }
 export interface ImportedPage {
@@ -164,7 +165,7 @@ export async function importNotionPage(
   const started = Date.now();
   const deadline = AbortSignal.timeout(50000);
   let calls = 0;
-  async function notion<T>(path: string): Promise<T> {
+  async function notion<T>(path: string, retry = 0): Promise<T> {
     if (++calls > 200)
       throw new Error(
         "This page requires too many Notion requests (200 maximum).",
@@ -180,6 +181,25 @@ export async function importNotionPage(
       },
       signal: AbortSignal.any([deadline, AbortSignal.timeout(8000)]),
     });
+    if (response.status === 429 && retry < 2) {
+      const seconds = Number(response.headers.get("retry-after") ?? 1);
+      const delay = Math.max(1000, seconds * 1000);
+      if (Number.isFinite(delay) && Date.now() - started + delay < 40000) {
+        await response.body?.cancel();
+        await new Promise<void>((resolve, reject) => {
+          const aborted = () => {
+            clearTimeout(timer);
+            reject(new Error("Notion refresh timed out."));
+          };
+          const timer = setTimeout(() => {
+            deadline.removeEventListener("abort", aborted);
+            resolve();
+          }, delay);
+          deadline.addEventListener("abort", aborted, { once: true });
+        });
+        return notion<T>(path, retry + 1);
+      }
+    }
     if (response.status === 404) {
       throw new Error(
         "Notion cannot access this edition. In Notion, open the edition page → ••• → Connections and add the same integration used by the mailing list, then retry.",
@@ -213,7 +233,30 @@ export async function importNotionPage(
     throw new Error("Give the Notion page a title of 1–200 characters.");
   let blockCount = 0;
   let imageBytes = 0;
-  async function image(data: BlockData): Promise<string> {
+  // The signed URL's query changes hourly. The block revision and file path
+  // identify the asset; preserve its immutable bytes across refreshes. Including
+  // the edition ID isolates access/ownership between different newsletters.
+  function assetId(block: Block, url: string): string {
+    const source = new URL(url);
+    const bytes = createHash("sha256")
+      .update(
+        JSON.stringify([
+          "media-v1",
+          id,
+          block.id,
+          block.last_edited_time ?? "",
+          source.origin,
+          source.pathname,
+        ]),
+      )
+      .digest()
+      .subarray(0, 16);
+    bytes[6] = (bytes[6]! & 15) | 64;
+    bytes[8] = (bytes[8]! & 63) | 128;
+    const hex = bytes.toString("hex");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  async function image(data: BlockData, block: Block): Promise<string> {
     if (deadline.aborted)
       throw new Error(
         "Import timed out. Reduce the edition size and try again.",
@@ -224,6 +267,16 @@ export async function importNotionPage(
       throw new Error("An image has an invalid URL.");
     let src = url;
     if (data.type === "file") {
+      const mediaId = assetId(block, url);
+      const existing = await getMedia(mediaId);
+      if (existing) {
+        imageBytes += Buffer.byteLength(existing.body, "base64");
+        if (imageBytes > 8000000)
+          throw new Error(
+            "Optimized images exceed the import limit (2 MB each, 8 MB per edition).",
+          );
+        return imageFigure(`/api/newsletter-media/${mediaId}`, data);
+      }
       const host = new URL(url).hostname;
       if (
         !host.endsWith(".amazonaws.com") &&
@@ -282,7 +335,6 @@ export async function importNotionPage(
           "Optimized images exceed the import limit (2 MB each, 8 MB per edition).",
         );
       imageBytes += body.length;
-      const mediaId = randomUUID();
       await saveMedia(mediaId, {
         type,
         body: body.toString("base64"),
@@ -290,6 +342,9 @@ export async function importNotionPage(
       } satisfies StoredMedia);
       src = `/api/newsletter-media/${mediaId}`;
     }
+    return imageFigure(src, data);
+  }
+  function imageFigure(src: string, data: BlockData): string {
     const caption = renderText(data.caption);
     return `<figure style="margin:24px 0"><img src="${escapeHtml(src)}" alt="${escapeHtml((data.caption || []).map((r) => r.plain_text || r.text?.content || "").join(""))}" style="max-width:100%;height:auto;display:block">${caption ? `<figcaption>${caption}</figcaption>` : ""}</figure>`;
   }
@@ -302,12 +357,22 @@ export async function importNotionPage(
     return `<!--newsletter-media-${id}-${index}-->`;
   }
   let videoBytes = 0;
-  async function video(data: BlockData): Promise<string> {
+  async function video(data: BlockData, block: Block): Promise<string> {
     const raw = data.type === "file" ? data.file?.url : data.external?.url;
     let href = safeUrl(raw);
     if (!href || !href.startsWith("https:"))
       throw new Error("A video has an invalid HTTPS URL.");
     if (data.type === "file") {
+      const mediaId = assetId(block, href);
+      const existing = await getMedia(mediaId);
+      if (existing) {
+        videoBytes += Buffer.byteLength(existing.body, "base64");
+        if (videoBytes > 40000000)
+          throw new Error(
+            "Videos exceed the import limit (20 MB each, 40 MB per edition).",
+          );
+        return videoLink(`/api/newsletter-media/${mediaId}`, data);
+      }
       const host = new URL(href).hostname;
       if (
         !host.endsWith(".amazonaws.com") &&
@@ -355,7 +420,6 @@ export async function importNotionPage(
       if (!size) throw new Error("Video is empty.");
       if (videoBytes + size > 40000000) throw new Error(sizeError);
       videoBytes += size;
-      const mediaId = randomUUID();
       await saveMedia(mediaId, {
         type,
         body: Buffer.concat(chunks).toString("base64"),
@@ -363,6 +427,9 @@ export async function importNotionPage(
       });
       href = `/api/newsletter-media/${mediaId}`;
     }
+    return videoLink(href, data);
+  }
+  function videoLink(href: string, data: BlockData): string {
     // Email clients do not reliably play embedded video. Keep a permanent link
     // that opens the browser's player without attaching large files to mail.
     const caption = renderText(data.caption);
@@ -427,8 +494,8 @@ export async function importNotionPage(
       // Preserve equation source as text: email clients cannot run math scripts.
       else if (type === "equation")
         html += `<p style="margin:24px 0;text-align:center;white-space:pre-wrap">${escapeHtml(data.expression || "")}</p>`;
-      else if (type === "image") html += deferMedia(() => image(data));
-      else if (type === "video") html += deferMedia(() => video(data));
+      else if (type === "image") html += deferMedia(() => image(data, block));
+      else if (type === "video") html += deferMedia(() => video(data, block));
       else if (type === "to_do")
         html += `<p>${data.checked ? "☑" : "☐"} ${content}</p>${nested}`;
       else if (type === "table")
@@ -444,9 +511,7 @@ export async function importNotionPage(
             ? `width:${ratio * 100}%;`
             : "";
         html += `<td class="notion-column" style="${width}vertical-align:top;padding:0 10px">${nested}</td>`;
-      } else if (
-        ["synced_block", "toggle"].includes(type)
-      )
+      } else if (["synced_block", "toggle"].includes(type))
         html += `${content ? `<p><strong>${content}</strong></p>` : ""}${nested}`;
       else if (
         ["bookmark", "link_preview", "embed", "file", "pdf", "audio"].includes(

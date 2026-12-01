@@ -1,5 +1,7 @@
 ---
 import { loadBlogPosts } from "../lib/blog-posts";
+import { cachePublicContent, listingTag } from "../lib/admin/content-cache";
+import { listingRevision } from "../lib/admin/revision";
 export const prerender = false;
 
 import BaseHead from "components/BaseHead.astro";
@@ -14,10 +16,13 @@ import { SITE_TITLE, SITE_DESCRIPTION } from "../consts";
 
 const { posts, unavailable } = await loadBlogPosts();
 const [featuredPost, ...otherPosts] = posts;
-Astro.response.headers.set(
-  "Cache-Control",
-  unavailable ? "no-store" : "public, max-age=60, s-maxage=60",
-);
+if (unavailable) {
+  Astro.response.status = 503;
+  Astro.response.headers.set("Cache-Control", "no-store");
+} else {
+  cachePublicContent(Astro.response.headers, listingTag);
+  Astro.response.headers.set("X-Newsletter-Revision", listingRevision(posts));
+}
 ---
 
 <!doctype html>
