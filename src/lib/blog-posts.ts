@@ -6,6 +6,13 @@ export interface BlogPostSummary {
   data: CollectionEntry<"blog">["data"];
 }
 
+// Imported editions do not have an author field in the newsletter desk.
+export function getImportedPostAuthors(editionId: string): string[] {
+  return editionId === "21433352-2789-48c5-8f63-1bb992b1b63c"
+    ? ["[Ved Joshi](https://github.com/thevmous.png)"]
+    : [];
+}
+
 export async function loadBlogPosts(includeVip = false) {
   const posts: BlogPostSummary[] = await getCollection(
     "blog",
@@ -22,7 +29,7 @@ export async function loadBlogPosts(includeVip = false) {
           description:
             "News, projects, and what’s coming up at Purdue Hackers.",
           pubDate: new Date(page.publishedAt!),
-          authors: [],
+          authors: getImportedPostAuthors(page.id),
           type: "blog" as const,
         },
       })),

@@ -1,6 +1,7 @@
 ---
 import { trackedLinks } from "../../lib/admin/clicks";
 import { getCollection } from "astro:content";
+import { getImportedPostAuthors } from "../../lib/blog-posts";
 import BlogPost from "layouts/BlogPost.astro";
 import createArticleComponents from "lib/components";
 import { validId } from "../../lib/admin/campaigns";
@@ -36,7 +37,7 @@ const data = post?.data ?? {
   title: page!.title,
   description: "News, projects, and what’s coming up at Purdue Hackers.",
   pubDate: new Date(page!.publishedAt!),
-  authors: [],
+  authors: getImportedPostAuthors(slug),
   type: "blog" as const,
 };
 const rendered = post && !post.data.externalUrl ? await post.render() : null;
