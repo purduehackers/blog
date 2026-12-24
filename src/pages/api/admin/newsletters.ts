@@ -1,7 +1,7 @@
-import { clickSummary } from "../../../lib/admin/clicks";
-import { ratingSummary } from "../../../lib/admin/ratings";
+import { clickSummary } from "../../../lib/admin/clicks.ts";
+import { ratingSummary } from "../../../lib/admin/ratings.ts";
 import type { APIRoute } from "astro";
-import { AdminError } from "../../../lib/admin/auth";
+import { AdminError } from "../../../lib/admin/auth.ts";
 import {
   campaign,
   deleteNewsletter,
@@ -18,14 +18,14 @@ import {
   sendTest,
   startDelivery,
   validId,
-} from "../../../lib/admin/campaigns";
-import { importNotionPage } from "../../../lib/admin/notion";
-import { sender } from "../../../lib/admin/config";
-import { getMicrosoftCredential } from "../../../lib/admin/store";
+} from "../../../lib/admin/campaigns.ts";
+import { importNotionPage } from "../../../lib/admin/notion.ts";
+import { sender } from "../../../lib/admin/config.ts";
+import { getMicrosoftCredential } from "../../../lib/admin/store.ts";
 import {
   connectNotionSource,
   getNotionSource,
-} from "../../../lib/admin/live-content";
+} from "../../../lib/admin/live-content.ts";
 
 export const prerender = false;
 function json(value: unknown, status = 200) {
@@ -69,12 +69,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
     const action = field("action");
     let id = field("id");
     if (action === "preview") {
-      // Opening an edition must not silently migrate legacy publications.
-      if (await getNotionSource(id)) await reimportNewsletter(id);
-      return json({
-        page: await campaign(id),
-        source: await getNotionSource(id),
-      });
+      // Opening an edition is read-only. Drafts have no public URL to warm.
+      const [page, source] = await Promise.all([
+        campaign(id),
+        getNotionSource(id),
+      ]);
+      return json({ page, source });
     }
     if (action === "import") {
       const title = field("title").trim();

@@ -22,7 +22,7 @@ The CLI scripts load `.env` and use `.env.local` for overrides. On Vercel, set t
 4. Type `SEND` and choose **Send newsletter**. The first send fixes the audience for that edition. The sender checks each address for an active subscription before sending.
 5. Keep the tab open during delivery. Use **Pause after current email** to stop and **Resume delivery** to pick up where you left off. If your sign-in expires, sign in again before resuming.
 
-Use **Save name** to override an edition's Notion title and **Refresh from Notion** to update its content at the same URL. Newly imported newsletters stay connected to Notion: edits become public on the next successful refresh, even without another publish click. Use a separate Notion draft page for unfinished revisions.
+Opening a newsletter in the admin shows its last saved revision. Use **Save name** to override an edition's Notion title and **Refresh from Notion** to update its content at the same URL. Newly imported newsletters stay connected to Notion: edits become public on the next successful refresh, even without another publish click. Use a separate Notion draft page for unfinished revisions.
 
 Older editions keep their saved content until you choose **Refresh from Notion**. This enables daily updates for that edition. **Use saved copy** stops automatic Notion reads and serves the last complete revision. **Unpublish** removes an edition from the public blog while preserving its saved content and delivery records.
 

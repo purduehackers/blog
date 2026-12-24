@@ -106,6 +106,7 @@ export default function NewsletterAdmin() {
   async function selectEdition(id: string) {
     setPendingAction("switch");
     setOpeningEdition(id);
+    setPage(undefined);
     setView("preview");
     setConfirmation("");
     setMessage("");

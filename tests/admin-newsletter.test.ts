@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { database, closeDatabase, sql } from "../src/lib/admin/database.ts";
 import { migrateDatabase } from "../src/lib/admin/schema.ts";
+import { POST as newsletterAction } from "../src/pages/api/admin/newsletters.ts";
 import type { APIContext } from "astro";
 import { exchangeIdCode } from "../src/lib/admin/id-token.ts";
 import { AdminSetupError, siteOrigin } from "../src/lib/admin/config.ts";
@@ -1444,6 +1445,48 @@ test("refresh worker authorization fails closed including Unicode and unpublishe
   assert.equal(await refreshPublishedEdition(id), null);
 });
 
+test("admin previews read saved drafts and publications without fetching or warming", async (t) => {
+  const h = await harness(t);
+  await saveDraft(page);
+  await connectNotionSource(id, null);
+  const preview = async () => {
+    const before = h.calls.length;
+    const saved = await getEdition(id);
+    const response = await newsletterAction({
+      locals: { admin: { sub: "organizer" } },
+      request: new Request("https://blog.example.com/api/admin/newsletters", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "preview", id }),
+      }),
+    } as APIContext);
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.page.html, saved!.html);
+    assert.equal(data.page.publishedAt, saved!.publishedAt);
+    assert.ok(data.source);
+    assert.equal(h.calls.length, before);
+  };
+  await preview();
+  await publish(id);
+  await preview();
+});
+
+test("draft edits skip production cache invalidation", async (t) => {
+  await harness(t);
+  await saveDraft(page);
+  const previous = process.env.VERCEL_ENV;
+  t.after(() => {
+    if (previous === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = previous;
+  });
+  process.env.VERCEL_ENV = "production";
+  await reimportNewsletter(id);
+  await renameNewsletter(id, "Draft");
+  await disconnectNotion(id);
+  assert.deepEqual(await refreshManifest(), []);
+});
+
 test("public cache tags invalidate only production and warming sends no private headers", async (t) => {
   await harness(t);
   const headers = new Headers();
@@ -1453,6 +1496,7 @@ test("public cache tags invalidate only production and warming sends no private 
     /s-maxage=86400.*stale-while-revalidate/,
   );
   assert.equal(headers.get("vercel-cache-tag"), "newsletter-test");
+  let failWarm = false;
   const calls: { url: string; headers: Headers; body?: BodyInit | null }[] = [];
   t.mock.method(
     globalThis,
@@ -1463,6 +1507,8 @@ test("public cache tags invalidate only production and warming sends no private 
         headers: new Headers(init?.headers),
         body: init?.body ?? null,
       });
+      if (failWarm && String(input).endsWith(`/posts/${id}`))
+        throw new DOMException("Timed out", "TimeoutError");
       return new Response("okay");
     },
   );
@@ -1492,6 +1538,11 @@ test("public cache tags invalidate only production and warming sends no private 
   );
   await invalidateContent(id, true);
   assert.match(calls[4]!.url, /dangerously-delete-by-tags/);
+  const warn = t.mock.method(console, "warn", () => {});
+  failWarm = true;
+  await invalidateContent(id);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(warn.mock.calls[0]!.arguments[1], `/posts/${id}`);
   process.env.NEWSLETTER_VERCEL_TOKEN = "";
   await assert.rejects(invalidateContent(id), /Configure/);
   assert.deepEqual(await refreshManifest(), [id]); // Deleted content still has a retryable purge.

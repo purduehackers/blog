@@ -74,11 +74,17 @@ export async function invalidateContent(
         redirect: "error",
       });
       await result.arrayBuffer();
-      if (!result.ok) throw new Error("Could not warm public content.");
+      if (!result.ok) throw new Error(`HTTP ${result.status}`);
     }),
   );
-  if (warmed.some((result) => result.status === "rejected"))
-    throw new Error(
-      "The content was saved and the cache invalidated, but warming failed. Retry Refresh from Notion.",
-    );
+  // Invalidation already succeeded. A cold render can outlast the warm-up
+  // timeout, but the next visitor can still populate the cache.
+  warmed.forEach((result, index) => {
+    if (result.status === "rejected")
+      console.warn(
+        "Newsletter cache warm-up failed",
+        paths[index],
+        result.reason?.message ?? "Request failed",
+      );
+  });
 }

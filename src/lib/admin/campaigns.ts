@@ -75,8 +75,8 @@ export async function renameNewsletter(
   name: string,
 ): Promise<void> {
   const title = newsletterTitle(name);
-  await locked(`edition:${id}`, async () => {
-    await campaign(id);
+  const publishedAt = await locked(`edition:${id}`, async () => {
+    const page = await campaign(id);
     await batch([
       {
         sql: "UPDATE newsletter_editions SET title=? WHERE id=?",
@@ -87,13 +87,14 @@ export async function renameNewsletter(
         args: [title, id],
       },
     ]);
+    return page.publishedAt;
   });
-  await invalidateContent(id);
+  if (publishedAt) await invalidateContent(id);
 }
 export async function reimportNewsletter(id: string): Promise<void> {
   if (!validId(id)) throw new Error("Invalid edition ID.");
-  await refreshEdition(id);
-  await invalidateContent(id);
+  const page = await refreshEdition(id);
+  if (page.publishedAt) await invalidateContent(id);
 }
 export async function listEditions(
   publishedOnly = false,
@@ -118,14 +119,15 @@ export async function deleteNewsletter(id: string): Promise<void> {
   await invalidateContent(id, true);
 }
 export async function disconnectNotion(id: string): Promise<void> {
-  await locked(`edition:${id}`, async () => {
-    await campaign(id);
+  const publishedAt = await locked(`edition:${id}`, async () => {
+    const page = await campaign(id);
     await sql({
       sql: "DELETE FROM newsletter_sources WHERE edition_id=?",
       args: [id],
     });
+    return page.publishedAt;
   });
-  await invalidateContent(id);
+  if (publishedAt) await invalidateContent(id);
 }
 export async function unpublishNewsletter(id: string): Promise<void> {
   await locked(`edition:${id}`, async () => {
