@@ -2,7 +2,6 @@ import { defineConfig } from "astro/config";
 import { fileURLToPath } from "node:url";
 
 import mdx from "@astrojs/mdx";
-import sitemap from "@astrojs/sitemap";
 import react from "@astrojs/react";
 import tailwind from "@astrojs/tailwind";
 import vercel from "@astrojs/vercel/serverless";
@@ -42,7 +41,6 @@ export default defineConfig({
       configFile: "./tailwind.config.ts",
       applyBaseStyles: false,
     }),
-    sitemap(),
     // playformCompress({ Logger: 1 }),
   ],
 
