@@ -1,0 +1,16 @@
+# Purdue Hackers Blog
+# Allow standard search crawlers and AI/search assistants.
+
+User-agent: *
+User-agent: GPTBot
+User-agent: OAI-SearchBot
+User-agent: ClaudeBot
+User-agent: PerplexityBot
+User-agent: Google-Extended
+Allow: /
+Disallow: /admin
+Disallow: /unsubscribe
+Disallow: /rate
+Disallow: /api
+
+Sitemap: https://blog.purduehackers.com/sitemap.xml

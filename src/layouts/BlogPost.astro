@@ -7,6 +7,7 @@ import Nav from "components/Nav.astro";
 import Footer from "components/Footer.astro";
 import Icon from "components/ph/Icon.astro";
 import { getOgImage } from "lib/utils";
+import { absoluteUrl, blogPostingJsonLd, serializeJsonLd } from "lib/seo";
 import "styles/article.css";
 
 type Props = CollectionEntry<"blog">["data"] & {
@@ -29,6 +30,20 @@ const {
 } = Astro.props;
 const isExternal = !!externalUrl;
 const ogImage = image ?? getOgImage({ type, slug });
+const pagePath =
+  type === "vip-newsletter" ? `/vip-newsletter/${slug}` : `/posts/${slug}`;
+const canonicalURL = externalUrl ?? absoluteUrl(pagePath, Astro.site);
+const jsonLd = serializeJsonLd(
+  blogPostingJsonLd({
+    title,
+    description,
+    pubDate,
+    updatedDate: isExternal ? undefined : updatedDate,
+    authors,
+    url: canonicalURL,
+    image: absoluteUrl(ogImage, Astro.site),
+  }),
+);
 ---
 
 <!doctype html>
@@ -38,8 +53,9 @@ const ogImage = image ?? getOgImage({ type, slug });
       title={`${title} | Purdue Hackers`}
       description={description}
       image={ogImage}
-      canonical={externalUrl}
+      canonical={canonicalURL}
     />
+    <script type="application/ld+json" is:inline set:html={jsonLd} />
     {
       externalUrl && (
         <meta http-equiv="refresh" content={`3;url=${externalUrl}`} />
