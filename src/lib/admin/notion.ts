@@ -89,7 +89,11 @@ export function richText(items: RichText[] = [], preserve = false): string {
       if (a?.underline) text = `<u>${text}</u>`;
       const color = preserve ? notionColor(a?.color) : "";
       if (color) text = `<span style="${color}">${text}</span>`;
-      const href = safeUrl(item.href || item.text?.link?.url);
+      // Notion returns internal page and form links relative to its app.
+      const link = item.href || item.text?.link?.url;
+      const href = safeUrl(
+        link?.startsWith("/p/") ? `https://app.notion.com${link}` : link,
+      );
       return href
         ? `<a href="${escapeHtml(href)}" style="color:#6b21a8;text-decoration:underline">${text}</a>`
         : text;

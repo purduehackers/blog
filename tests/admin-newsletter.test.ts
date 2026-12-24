@@ -470,6 +470,23 @@ test("Notion URLs are validated and text/links cannot inject HTML or scripts", (
   );
 });
 
+test("relative Notion form links survive preview and email tracking", () => {
+  environment();
+  const label = "Bits Newsletter Feedback :D";
+  const path = `/p/${page.notionId}`;
+  const target = `https://app.notion.com${path}`;
+  const html = richText([{ plain_text: label, href: path }]);
+  assert.ok(html.includes(`href="${target}"`));
+  assert.ok(html.includes(`>${label}</a>`));
+  assert.equal(
+    richText([{ text: { content: label, link: { url: path } } }], true),
+    html,
+  );
+  const email = messageHtml({ ...page, html }, "reader@example.com");
+  assert.ok(email.includes(`url=${encodeURIComponent(target)}&amp;signature=`));
+  assert.equal(richText([{ plain_text: label, href: "//evil.example" }]), label);
+});
+
 test("Notion import paginates, keeps a snapshot, and rejects unsupported content", async (t) => {
   const h = await harness(t);
   h.blocks(
