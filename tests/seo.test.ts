@@ -143,3 +143,17 @@ test("JSON-LD serialization escapes script-breaking characters", () => {
   assert.equal(serialized.includes("</script>"), false);
   assert.match(serialized, /\\u003c\/script>/);
 });
+
+test("footer links to The Makerspace with canonical brand facts", async () => {
+  const footer = await readFile(
+    new URL("../src/components/Footer.astro", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(
+    footer,
+    /href="https:\/\/makerspace\.purduehackers\.com"/,
+  );
+  assert.match(footer, />\s*The Makerspace\s*</);
+  assert.doesNotMatch(footer, /HIVE Makerspace/i);
+});
