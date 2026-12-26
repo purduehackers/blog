@@ -20,14 +20,25 @@ const links: Record<string, { name: string; href: string }[]> = {
   "papers-please": [doorOpener, { name: "Passport Issuing Office", href: "https://passports.purduehackers.com/" }],
   "door-opener-2": [passports, { name: "BENTO 🍱 talks", href: "https://bento.purduehackers.com/" }],
   "how-we-cracked-demos": [hackNight, { name: "See what people are shipping", href: "https://ships.purduehackers.com/" }],
-  "the-best-badge": [hackNight, passports],
+  "the-best-badge": [
+    { name: "Try the badge and stamp SVGs", href: "https://badges.purduehackers.com/how-to-design-a-badge" },
+    hackNight,
+    passports,
+  ],
+  sighorse: [
+    { name: "Read the 2025 journal by article", href: "https://sig.horse/2025/" },
+    { name: "See SIGHORSE at spill ≋", href: "https://spill.purduehackers.com/#sighorse-journal" },
+  ],
   spill: [
     { name: "Explore the spill ≋ exhibition", href: "https://spill.purduehackers.com/" },
     { name: "Apply for project funding", href: "https://grants.purduehackers.com/" },
   ],
   "hack-night-1point0": [{ name: "Hack Night 2.0", href: "/posts/hack-night-20" }, hackNight],
   "hack-night-20": [{ name: "How we run demos", href: "/posts/how-we-cracked-demos" }, hackNight],
-  "college-clubs-are-awesome": [hackNight, projects],
+  "college-clubs-are-awesome": [
+    { name: "Compare Purdue CS clubs", href: "https://www.purduehackers.com/guides/purdue-cs-clubs/" },
+    hackNight, projects,
+  ],
 };
 const related = Object.hasOwn(links, slug) ? links[slug] ?? [] : [];
 ---
