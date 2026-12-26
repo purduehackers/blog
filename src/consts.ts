@@ -3,4 +3,4 @@
 
 export const SITE_TITLE = "Blog — Purdue Hackers";
 export const SITE_DESCRIPTION =
-  "Where we share our magic with the world ✨💛⚡️";
+  "Build logs and essays from Purdue Hackers. Read how students built a glider clock, made their own passports and turned Friday nights into Hack Night.";

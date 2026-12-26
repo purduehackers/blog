@@ -14,6 +14,8 @@ import { newsletterMediaUrls } from "../../lib/admin/media-urls";
 import "../../styles/notion-images.css";
 export const prerender = false;
 const slug = Astro.params.slug || "";
+// Older links use the filename. Astro drops the period from the article slug.
+if (slug === "hack-night-2.0") return Astro.redirect("/posts/hack-night-20", 301);
 const posts = await getCollection("blog", ({ data }) => data.type === "blog");
 const post = posts.find((entry) => entry.slug === slug);
 let page: ImportedPage | null = null;

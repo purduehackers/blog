@@ -7,7 +7,14 @@ import { renderSitemap, sitemapUrls } from "../lib/seo";
 export const prerender = false;
 
 export const GET: APIRoute = async ({ site }) => {
-  const { posts } = await loadBlogPosts(true);
+  const { posts, unavailable } = await loadBlogPosts(true);
+  // Avoid caching a partial list that drops every imported edition.
+  if (unavailable) {
+    return new Response("Sitemap temporarily unavailable.", {
+      status: 503,
+      headers: { "Cache-Control": "no-store", "Retry-After": "300" },
+    });
+  }
   const xml = renderSitemap(sitemapUrls(posts, site ?? undefined));
   const response = new Response(xml, {
     headers: {

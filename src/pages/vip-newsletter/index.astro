@@ -8,7 +8,6 @@ import Footer from "components/Footer.astro";
 import PostCard from "components/PostCard.astro";
 import Nav from "components/Nav.astro";
 
-import { SITE_TITLE } from "../../consts";
 
 const coll = await getCollection(
   "blog",
@@ -23,8 +22,8 @@ const posts = coll.sort(
 <html lang="en">
   <head>
     <BaseHead
-      title={SITE_TITLE}
-      description="All the newsletters we send to 70+ alumni, faculty, and sponsors."
+      title="VIP Newsletter Archive | Purdue Hackers"
+      description="Read past Purdue Hackers newsletters for alumni, faculty and sponsors, with student projects, event recaps and updates from the community."
       image="/og/vip-newsletter.png"
     />
   </head>

@@ -1,5 +1,6 @@
 ---
 import type { CollectionEntry } from "astro:content";
+import RelatedLinks from "components/RelatedLinks.astro";
 import BaseHead from "components/BaseHead.astro";
 import BlogMarquee from "components/BlogMarquee.astro";
 import Header from "components/Header.astro";
@@ -54,8 +55,15 @@ const jsonLd = serializeJsonLd(
       description={description}
       image={ogImage}
       canonical={canonicalURL}
+      article={!isExternal}
     />
-    <script type="application/ld+json" is:inline set:html={jsonLd} />
+    {!isExternal && (
+      <>
+        <meta property="article:published_time" content={pubDate.toISOString()} />
+        {updatedDate && <meta property="article:modified_time" content={updatedDate.toISOString()} />}
+        <script type="application/ld+json" is:inline set:html={jsonLd} />
+      </>
+    )}
     {
       externalUrl && (
         <meta http-equiv="refresh" content={`3;url=${externalUrl}`} />
@@ -124,6 +132,7 @@ const jsonLd = serializeJsonLd(
                   <slot />
                 </article>
                 <div class="article-end">
+                  {type === "blog" && <RelatedLinks {slug} />}
                   <a
                     class="article-back"
                     href={type === "vip-newsletter" ? "/vip-newsletter" : "/"}

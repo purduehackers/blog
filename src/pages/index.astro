@@ -1,4 +1,5 @@
 ---
+import { SITE_ORIGIN, publisher, serializeJsonLd } from "../lib/seo";
 import { loadBlogPosts } from "../lib/blog-posts";
 import { cachePublicContent, listingTag } from "../lib/admin/content-cache";
 import { listingRevision } from "../lib/admin/revision";
@@ -33,6 +34,15 @@ if (unavailable) {
       description={SITE_DESCRIPTION}
       image="/og/blog.png"
     />
+    <script type="application/ld+json" is:inline set:html={serializeJsonLd({
+      "@context": "https://schema.org",
+      "@type": "Blog",
+      "@id": `${SITE_ORIGIN}/#blog`,
+      name: "Purdue Hackers Blog",
+      url: `${SITE_ORIGIN}/`,
+      description: SITE_DESCRIPTION,
+      publisher,
+    })} />
   </head>
   <body class="bg-background text-foreground">
     <Nav />

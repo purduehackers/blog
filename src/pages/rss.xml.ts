@@ -1,3 +1,4 @@
+import { postPath } from "../lib/seo";
 import rss from "@astrojs/rss";
 import type { APIRoute } from "astro";
 import { loadBlogPosts } from "../lib/blog-posts";
@@ -30,9 +31,7 @@ export const GET: APIRoute = async ({ site }) => {
       `<pubDate>${sorted_posts[0]!.data.pubDate.toUTCString()}</pubDate>`,
     items: sorted_posts.map((post) => ({
       ...post.data,
-      link:
-        post.data.externalUrl ??
-        `/${post.data.type === "vip-newsletter" ? "vip-newsletter" : "posts"}/${post.slug}/`,
+      link: post.data.externalUrl ?? postPath(post),
     })),
   });
   cachePublicContent(response.headers, listingTag);

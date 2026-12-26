@@ -1,21 +1,25 @@
 ---
 import "styles/global.css";
+import { absoluteUrl } from "lib/seo";
 
 interface Props {
   title: string;
   description: string;
   image?: string;
+  article?: boolean;
   canonical?: string | undefined;
 }
 
 const {
   title,
   description,
-  image = "/blog-placeholder-1.jpg",
+  image = "/og/blog.png",
+  article = false,
   canonical,
 } = Astro.props;
 const canonicalURL =
-  canonical ?? new URL(Astro.url.pathname, Astro.site).toString();
+  canonical ?? absoluteUrl(Astro.url.pathname.replace(/\/$/, "") || "/", Astro.site);
+const imageURL = absoluteUrl(image, Astro.site);
 ---
 
 <!-- Global Metadata -->
@@ -25,6 +29,7 @@ const canonicalURL =
 <meta name="generator" content={Astro.generator} />
 
 <!-- Canonical URL -->
+<link rel="alternate" type="application/rss+xml" title="Purdue Hackers Blog" href={absoluteUrl("/rss.xml", Astro.site)} />
 <link rel="canonical" href={canonicalURL} />
 
 <!-- Primary Meta Tags -->
@@ -35,15 +40,15 @@ const canonicalURL =
 
 <!-- Open Graph / Facebook -->
 <meta property="og:site_name" content="Purdue Hackers" />
-<meta property="og:type" content="website" />
-<meta property="og:url" content={Astro.url} />
+<meta property="og:type" content={article ? "article" : "website"} />
+<meta property="og:url" content={canonicalURL} />
 <meta property="og:title" content={title} />
 <meta property="og:description" content={description} />
-<meta property="og:image" content={new URL(image, Astro.url)} />
+<meta property="og:image" content={imageURL} />
 
 <!-- Twitter -->
-<meta property="twitter:card" content="summary_large_image" />
-<meta property="twitter:url" content={Astro.url} />
-<meta property="twitter:title" content={title} />
-<meta property="twitter:description" content={description} />
-<meta property="twitter:image" content={new URL(image, Astro.url)} />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:url" content={canonicalURL} />
+<meta name="twitter:title" content={title} />
+<meta name="twitter:description" content={description} />
+<meta name="twitter:image" content={imageURL} />

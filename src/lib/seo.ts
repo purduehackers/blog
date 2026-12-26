@@ -2,12 +2,19 @@ import { parseMarkdownLink } from "./utils.ts";
 
 export const SITE_ORIGIN = "https://blog.purduehackers.com";
 export const PUBLISHER_NAME = "Purdue Hackers";
-export const PUBLISHER_URL = "https://purduehackers.com";
+export const PUBLISHER_URL = "https://www.purduehackers.com/";
+export const publisher = {
+  "@type": "Organization",
+  "@id": `${PUBLISHER_URL}#organization`,
+  name: PUBLISHER_NAME,
+  url: PUBLISHER_URL,
+};
 
 export interface SitemapPost {
   slug: string;
   data: {
     type?: "blog" | "vip-newsletter" | undefined;
+    externalUrl?: string | undefined;
     pubDate: Date;
     updatedDate?: Date | undefined;
   };
@@ -48,6 +55,8 @@ export function sitemapUrls(
   ];
 
   for (const post of posts) {
+    // External entries are short redirects with a canonical on the author's site.
+    if (post.data.externalUrl) continue;
     const lastmod = (post.data.updatedDate ?? post.data.pubDate).toISOString();
     urls.push({
       loc: absoluteUrl(postPath(post), site),
@@ -88,11 +97,8 @@ export function blogPostingJsonLd(input: BlogPostingInput) {
       "@type": "WebPage",
       "@id": input.url,
     },
-    publisher: {
-      "@type": "Organization",
-      name: PUBLISHER_NAME,
-      url: PUBLISHER_URL,
-    },
+    publisher,
+    isPartOf: { "@type": "Blog", "@id": `${SITE_ORIGIN}/#blog`, name: "Purdue Hackers Blog" },
   };
 
   if (input.updatedDate) jsonLd.dateModified = input.updatedDate.toISOString();
