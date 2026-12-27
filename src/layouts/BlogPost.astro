@@ -54,8 +54,15 @@ const jsonLd = serializeJsonLd(
       description={description}
       image={ogImage}
       canonical={canonicalURL}
+      article={!isExternal}
     />
-    <script type="application/ld+json" is:inline set:html={jsonLd} />
+    {!isExternal && (
+      <>
+        <meta property="article:published_time" content={pubDate.toISOString()} />
+        {updatedDate && <meta property="article:modified_time" content={updatedDate.toISOString()} />}
+        <script type="application/ld+json" is:inline set:html={jsonLd} />
+      </>
+    )}
     {
       externalUrl && (
         <meta http-equiv="refresh" content={`3;url=${externalUrl}`} />

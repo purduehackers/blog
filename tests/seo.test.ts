@@ -123,7 +123,8 @@ test("BlogPosting JSON-LD includes required article fields", () => {
   assert.deepEqual(jsonLd.publisher, {
     "@type": "Organization",
     name: "Purdue Hackers",
-    url: "https://purduehackers.com",
+    "@id": "https://www.purduehackers.com/#organization",
+    url: "https://www.purduehackers.com/",
   });
 });
 
@@ -156,4 +157,14 @@ test("footer links to The Makerspace with canonical brand facts", async () => {
   );
   assert.match(footer, />\s*The Makerspace\s*</);
   assert.doesNotMatch(footer, /HIVE Makerspace/i);
+});
+
+test("sitemap excludes external redirects", () => {
+  const urls = sitemapUrls([
+    { slug: "author-blog", data: { pubDate: new Date(), externalUrl: "https://example.com/post" } },
+  ]);
+  assert.deepEqual(urls.map(({ loc }) => loc), [
+    "https://blog.purduehackers.com/",
+    "https://blog.purduehackers.com/vip-newsletter",
+  ]);
 });
