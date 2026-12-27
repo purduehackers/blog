@@ -1,6 +1,5 @@
 ---
 import type { CollectionEntry } from "astro:content";
-import RelatedLinks from "components/RelatedLinks.astro";
 import BaseHead from "components/BaseHead.astro";
 import BlogMarquee from "components/BlogMarquee.astro";
 import Header from "components/Header.astro";
@@ -132,7 +131,6 @@ const jsonLd = serializeJsonLd(
                   <slot />
                 </article>
                 <div class="article-end">
-                  {type === "blog" && <RelatedLinks {slug} />}
                   <a
                     class="article-back"
                     href={type === "vip-newsletter" ? "/vip-newsletter" : "/"}
